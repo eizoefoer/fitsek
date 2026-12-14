@@ -13,12 +13,13 @@ import argparse
 import datetime as dt
 import json
 import os
+import stat
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import social_copy
 
@@ -297,6 +298,152 @@ def summarize(plan: dict) -> dict:
     }
 
 
+def preflight_days(value: str) -> int:
+    try:
+        days = int(value)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= 31:
+        raise argparse.ArgumentTypeError("preflight days must be between 1 and 31")
+    return days
+
+
+def local_media_check(path: object, media_type: str) -> str:
+    """Check metadata only; never open an asset or follow a symlink."""
+    if path is None or path == "":
+        return "remote_unchecked"
+    if not isinstance(path, str) or "\\" in path or chr(0) in path:
+        return "invalid_asset_path"
+    parts = PurePosixPath(path).parts
+    if len(parts) <= 3 or parts[:3] != ("site", "assets", "social") or ".." in parts:
+        return "invalid_asset_path"
+    allowed = {".jpg", ".jpeg", ".png"} if media_type == "IMAGE" else {".mp4", ".mov"}
+    if PurePosixPath(path).suffix.lower() not in allowed:
+        return "invalid_asset_extension"
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(ROOT, flags)
+    try:
+        for part in parts[:-1]:
+            next_fd = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return "invalid_asset_path"
+        return "local_present" if info.st_size else "empty_local_asset"
+    except FileNotFoundError:
+        return "missing_local_asset"
+    except OSError:
+        return "invalid_or_unreadable_asset_path"
+    finally:
+        os.close(fd)
+
+
+PREFLIGHT_MAX_LEDGER_BYTES = 2 * 1024 * 1024
+PREFLIGHT_MAX_LEDGER_ROWS = 4096
+
+
+def read_preflight_ledger() -> bytes:
+    """Read only a bounded regular project file without following symlinks."""
+    parts = SCHEDULE_PATH.relative_to(ROOT).parts
+    if not parts or ".." in parts:
+        raise ValueError
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(ROOT, dir_flags)
+    try:
+        for part in parts[:-1]:
+            child_fd = os.open(part, dir_flags, dir_fd=fd)
+            os.close(fd)
+            fd = child_fd
+        file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(parts[-1], file_flags, dir_fd=fd), "rb") as ledger:
+            info = os.fstat(ledger.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > PREFLIGHT_MAX_LEDGER_BYTES:
+                raise ValueError
+            raw = ledger.read(PREFLIGHT_MAX_LEDGER_BYTES + 1)
+            if len(raw) > PREFLIGHT_MAX_LEDGER_BYTES:
+                raise ValueError
+            return raw
+    finally:
+        os.close(fd)
+
+
+def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict, int]:
+    """Read the existing queue only and report usable feed dates in AEST."""
+    today = (now or dt.datetime.now(AEST)).astimezone(AEST).date()
+    dates = [today + dt.timedelta(days=offset) for offset in range(days)]
+    dates_set = set(dates)
+    report = {"timezone": "Australia/Brisbane", "from": dates[0].isoformat(),
+              "through": dates[-1].isoformat(), "upcoming": [],
+              "uncovered_dates": [], "issues": [], "manual_rows_in_window": 0}
+    try:
+        plan = json.loads(read_preflight_ledger().decode("utf-8"))
+    except FileNotFoundError:
+        return {**report, "status": "missing_schedule"}, 2
+    except (OSError, ValueError, RecursionError):
+        return {**report, "status": "invalid_schedule"}, 2
+    posts = plan.get("posts") if isinstance(plan, dict) else None
+    if not isinstance(posts, list) or len(posts) > PREFLIGHT_MAX_LEDGER_ROWS:
+        return {**report, "status": "invalid_schedule"}, 2
+
+    covered = set()
+    for index, post in enumerate(posts, start=1):
+        if not isinstance(post, dict):
+            report["issues"].append({"row": index, "issue": "invalid_row"})
+            continue
+        manual = post.get("publication_mode", "instagram_graph_api") != "instagram_graph_api"
+        status = post.get("status")
+        if not manual and status not in ("scheduled", "published"):
+            continue
+        try:
+            raw_time = post["scheduled_publish_time_utc"]
+            if type(raw_time) not in (int, str):
+                raise ValueError
+            timestamp = int(raw_time)
+            local = dt.datetime.fromtimestamp(timestamp, tz=AEST)
+        except (KeyError, OSError, OverflowError, ValueError):
+            if not manual:
+                report["issues"].append({"row": index, "issue": "invalid_publish_time"})
+            continue
+        if local.date() not in dates_set:
+            continue
+        if manual:
+            report["manual_rows_in_window"] += 1
+            continue
+        media_type = str(post.get("media_type") or "IMAGE").upper()
+        issue = None
+        if media_type not in ("IMAGE", "REELS"):
+            media_type = "unsupported"
+            issue = "unsupported_media_type"
+        elif status == "published":
+            covered.add(local.date())
+            continue
+        else:
+            url = post.get("asset_url")
+            try:
+                clean = isinstance(url, str) and not any(
+                    ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url
+                )
+                parsed = urllib.parse.urlsplit(url) if clean else None
+                if (not parsed or parsed.scheme != "https" or not parsed.hostname
+                        or parsed.username or parsed.password or parsed.port == 0):
+                    issue = "invalid_asset_url"
+            except ValueError:
+                issue = "invalid_asset_url"
+        check = issue or local_media_check(post.get("asset_path"), media_type)
+        report["upcoming"].append({"row": index, "media_type": media_type,
+                                   "scheduled_at_aest": local.isoformat(), "asset_check": check})
+        if check in ("local_present", "remote_unchecked"):
+            covered.add(local.date())
+        else:
+            report["issues"].append({"row": index, "issue": check})
+    report["upcoming"].sort(key=lambda row: row["scheduled_at_aest"])
+    report["uncovered_dates"] = [date.isoformat() for date in dates if date not in covered]
+    needs_attention = bool(report["issues"] or report["uncovered_dates"])
+    report["status"] = "attention" if needs_attention else "ok"
+    return report, int(needs_attention)
+
+
 def wait_for_container(container_id: str, token: str, timeout_seconds: int = 120) -> dict:
     deadline = time.time() + timeout_seconds
     last = {}
@@ -415,7 +562,9 @@ def main() -> int:
     p = sub.add_parser("replenish-mixed", help="extend a mixed ledger when its future feed horizon is low")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--minimum-future-days", type=int, default=7)
-    sub.add_parser("status")
+    p = sub.add_parser("status")
+    p.add_argument("--preflight-days", type=preflight_days, metavar="N",
+                   help="read-only AEST feed/Reel coverage and local media metadata check (1–31 days)")
     p = sub.add_parser("publish-due")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--wait-seconds", type=int, default=0)
@@ -435,6 +584,10 @@ def main() -> int:
         print(json.dumps(result, indent=2))
         return 0
     if args.cmd == "status":
+        if args.preflight_days is not None:
+            report, status = schedule_preflight(args.preflight_days)
+            print(json.dumps(report, indent=2))
+            return status
         print(json.dumps(summarize(load_plan()), indent=2))
         return 0
     if args.cmd == "publish-due":
