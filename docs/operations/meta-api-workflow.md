@@ -46,6 +46,7 @@ python3 automation/meta_autopilot.py fb-draft --days 21 --posts-per-day 3       
 python3 automation/meta_autopilot.py fb-schedule --days 21 --posts-per-day 3    # dry run
 python3 automation/meta_ig_publisher.py plan --days 7 --posts-per-day 3 --overwrite
 python3 automation/meta_ig_publisher.py status
+python3 automation/meta_ig_publisher.py publish-due            # local preview; existing ledger only
 python3 automation/meta_ig_publisher.py publish-due --confirm  # cron/wrapper path; publishes only due IG posts
 python3 automation/render_profile_social_refresh.py           # generate avatar/photo/story/reel bundle
 python3 automation/meta_profile_refresh.py check
@@ -54,6 +55,12 @@ python3 automation/meta_profile_refresh.py publish-ig --base-url "$META_FITSEK_A
 python3 automation/meta_profile_refresh.py verify --limit 20
 python3 automation/verify_posts.py --json --window-hours 6     # check live/scheduled FB + IG state
 ```
+
+Without `--confirm`, `publish-due` previews due rows from the existing ledger without
+loading Meta credentials or creating a schedule. A missing ledger returns exit 2.
+With `--confirm`, an existing ledger with no due rows needs no credentials, while
+an existing due row requires Meta authentication. The confirmed command retains
+its existing plan bootstrap if the ledger is missing; it is not a preview.
 
 ## Token/watchdog note
 

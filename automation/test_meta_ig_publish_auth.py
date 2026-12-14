@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -50,7 +51,8 @@ class PublishDueAuthTests(unittest.TestCase):
             with (
                 patch.object(sys, "argv", args),
                 patch.multiple(
-                    publisher, load_plan=lambda: plan, discover_ig_user_id=discover,
+                    publisher, load_plan=lambda *, existing_only: plan,
+                    load_env=lambda: events.append("env"), discover_ig_user_id=discover,
                     publish_token=authenticate, publish_post=publish, save_plan=save,
                     graph=forbid, time=SimpleNamespace(time=lambda: 100, sleep=forbid),
                 ),
@@ -61,6 +63,49 @@ class PublishDueAuthTests(unittest.TestCase):
         except RuntimeError as error:
             result = str(error)
         return result, events, output.getvalue()
+
+    def test_real_loader_read_only_cli(self):
+        cases = (
+            ([], False, 0, ""),
+            ([], True, 0, ""),
+            ([{"day": 1, "title": "Synthetic", "status": "scheduled",
+               "scheduled_publish_time_utc": 1}], False, 0, "dry_run_due"),
+            (None, False, 2, "No Instagram schedule found"),
+        )
+        for rows, confirm, code, message in cases:
+            with self.subTest(rows=rows, confirm=confirm), tempfile.TemporaryDirectory() as tmp:
+                schedule = Path(tmp) / "schedule.json"
+                source = None if rows is None else json.dumps({"posts": rows}).encode()
+                if source is not None:
+                    schedule.write_bytes(source)
+                args = ["meta_ig_publisher.py", "publish-due"] + (["--confirm"] if confirm else [])
+                output, errors = io.StringIO(), io.StringIO()
+                forbid = AssertionError("preview touched credentials, network or writes")
+                with (patch.object(sys, "argv", args), patch.object(publisher, "SCHEDULE_PATH", schedule),
+                      patch.object(publisher, "load_env", side_effect=forbid),
+                      patch.object(publisher, "make_plan", side_effect=forbid),
+                      patch.object(publisher, "save_plan", side_effect=forbid),
+                      patch("socket.socket", side_effect=forbid),
+                      contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors)):
+                    self.assertEqual(publisher.main(), code)
+                self.assertEqual(schedule.read_bytes() if schedule.exists() else None, source)
+                if message:
+                    self.assertIn(message, output.getvalue() + errors.getvalue())
+                else:
+                    self.assertEqual(output.getvalue() + errors.getvalue(), "")
+
+    def test_confirmed_missing_ledger_preserves_stubbed_bootstrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            schedule = Path(tmp) / "schedule.json"
+            with (patch.object(sys, "argv", ["meta_ig_publisher.py", "publish-due", "--confirm"]),
+                  patch.object(publisher, "SCHEDULE_PATH", schedule),
+                  patch.object(publisher, "load_env") as env,
+                  patch.object(publisher, "make_plan", return_value={"posts": []}) as make,
+                  patch("socket.socket", side_effect=AssertionError("network forbidden"))):
+                self.assertEqual(publisher.main(), 0)
+            env.assert_called_once_with()
+            make.assert_called_once_with(days=7, overwrite=False)
+            self.assertFalse(schedule.exists())  # Bootstrap is stubbed, not run.
 
     def test_future_only_is_credentialless_with_or_without_confirmation(self):
         for confirm in (False, True):
@@ -75,12 +120,12 @@ class PublishDueAuthTests(unittest.TestCase):
     def test_confirmed_due_without_credentials_fails_before_publish(self):
         self.assertEqual(
             self.invoke(when=99, confirm=True),
-            ("fixture credentials unavailable", ["discover", "token"], ""),
+            ("fixture credentials unavailable", ["env", "discover", "token"], ""),
         )
 
     def test_confirmed_due_with_credentials_preserves_publish_then_save(self):
         result, events, output = self.invoke(when=99, confirm=True, token_available=True)
-        self.assertEqual((result, events), (0, ["discover", "token", "publish", "save"]))
+        self.assertEqual((result, events), (0, ["env", "discover", "token", "publish", "save"]))
         self.assertEqual(json.loads(output)["published"], [{"published_media_id": "fixture-media-id"}])
 
 
