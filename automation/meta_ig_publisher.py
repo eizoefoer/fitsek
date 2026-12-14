@@ -356,8 +356,6 @@ def publish_post(post: dict, ig_user_id: str, token: str, container_timeout: int
 
 def publish_due(confirm: bool, wait_seconds: int, container_timeout: int, verbose: bool = False) -> int:
     plan = load_plan()
-    ig_user_id = str(plan.get("ig_user_id") or discover_ig_user_id())
-    token = publish_token()
     now = int(time.time())
     # Stories deliberately never enter the Graph API queue: Meta's documented
     # Content Publishing API does not support them. They remain visible to the
@@ -382,6 +380,8 @@ def publish_due(confirm: bool, wait_seconds: int, container_timeout: int, verbos
     if not confirm:
         print(json.dumps({"dry_run_due": [{"day": p.get("day"), "title": p.get("title")} for p in due]}, indent=2))
         return 0
+    ig_user_id = str(plan.get("ig_user_id") or discover_ig_user_id())
+    token = publish_token()
     published = []
     errors = []
     for post in due:
