@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
@@ -25,6 +27,18 @@ class FirstSaleFunnelTests(unittest.TestCase):
         self.assertIn('https://buy.stripe.com/', script)
         self.assertIn('checkout_start', script)
         self.assertIn('checkout_unavailable', script)
+
+    def test_fallback_opens_signup_and_preserves_campaign_query(self) -> None:
+        product = (SITE / "product.html").read_text(encoding="utf-8")
+        fallback = product.split("data-checkout-fallback", 1)[1]
+        url = urlsplit(unescape(fallback.split('href="', 1)[1].split('"', 1)[0]))
+        self.assertEqual((url.path, url.fragment), ("/", "signup"))
+        self.assertIn('id="signup"', (SITE / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(parse_qs(url.query), {
+            "utm_source": ["site"],
+            "utm_medium": ["product"],
+            "utm_campaign": ["fitsek_12_week_waitlist"],
+        })
 
     def test_weekly_review_reports_checkout_intent_and_sales(self) -> None:
         review = (ROOT / "automation/business_review.py").read_text(encoding="utf-8")
