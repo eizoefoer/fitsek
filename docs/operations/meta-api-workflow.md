@@ -46,6 +46,7 @@ python3 automation/meta_autopilot.py fb-draft --days 21 --posts-per-day 3       
 python3 automation/meta_autopilot.py fb-schedule --days 21 --posts-per-day 3    # dry run
 python3 automation/meta_ig_publisher.py plan --days 7 --posts-per-day 3 --overwrite
 python3 automation/meta_ig_publisher.py status
+python3 automation/meta_ig_publisher.py status --preflight-days 7  # local queue only
 python3 automation/meta_ig_publisher.py publish-due --confirm  # cron/wrapper path; publishes only due IG posts
 python3 automation/render_profile_social_refresh.py           # generate avatar/photo/story/reel bundle
 python3 automation/meta_profile_refresh.py check
@@ -54,6 +55,22 @@ python3 automation/meta_profile_refresh.py publish-ig --base-url "$META_FITSEK_A
 python3 automation/meta_profile_refresh.py verify --limit 20
 python3 automation/verify_posts.py --json --window-hours 6     # check live/scheduled FB + IG state
 ```
+
+## Offline Instagram queue preflight
+
+Use `status --preflight-days N` (1–31) to check the existing ledger from today
+in Brisbane. It reports uncovered feed/Reel dates, scheduled rows with bad local
+media references, and the count of manual rows in the window. Manual Stories are
+not feed coverage. Published feed/Reel rows count without rechecking their media.
+
+A local check verifies path safety, supported filename extension and nonempty
+file metadata under `site/assets/social`. It does not inspect file contents,
+fetch public URLs, or prove Instagram can download the asset. Remote-only rows
+are marked `remote_unchecked` and still count as scheduled coverage. No
+credentials are loaded, and a missing ledger is never generated. Only a regular
+project ledger is read (no symlinks, at most 2 MiB and 4,096 rows). Exit codes:
+`0` no reported problems, `1` coverage or row issues, `2` no usable ledger or
+invalid arguments. The regular `status` and publishing commands are unchanged.
 
 ## Token/watchdog note
 
