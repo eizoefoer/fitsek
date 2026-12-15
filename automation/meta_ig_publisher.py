@@ -370,7 +370,8 @@ def read_preflight_ledger() -> bytes:
 
 def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict, int]:
     """Read the existing queue only and report usable feed dates in AEST."""
-    today = (now or dt.datetime.now(AEST)).astimezone(AEST).date()
+    local_now = (now or dt.datetime.now(AEST)).astimezone(AEST)
+    today = local_now.date()
     dates = [today + dt.timedelta(days=offset) for offset in range(days)]
     dates_set = set(dates)
     report = {"timezone": "Australia/Brisbane", "from": dates[0].isoformat(),
@@ -417,6 +418,9 @@ def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict,
             issue = "unsupported_media_type"
         elif status == "published":
             covered.add(local.date())
+            continue
+        elif local < local_now:
+            report["issues"].append({"row": index, "issue": "overdue_scheduled"})
             continue
         else:
             url = post.get("asset_url")

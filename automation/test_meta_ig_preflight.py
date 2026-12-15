@@ -80,6 +80,14 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn("private-invalid-value", json.dumps(report))
         self.assertNotIn(str(self.root), json.dumps(report))
 
+    def test_overdue_scheduled_row_does_not_cover_today(self):
+        overdue = self.post("2026-12-14T14:00:00+00:00")
+        report, code = self.report([overdue], 1)
+        self.assertEqual((code, report["status"]), (1, "attention"))
+        self.assertEqual(report["upcoming"], [])
+        self.assertEqual(report["uncovered_dates"], ["2026-12-15"])
+        self.assertEqual(report["issues"], [{"row": 1, "issue": "overdue_scheduled"}])
+
     def test_published_post_covers_day_without_media_lookup(self):
         report, code = self.report([self.post("2026-12-14T16:00:00+00:00", status="published",
                                               asset_path="/not/a/local/file")], 1)
