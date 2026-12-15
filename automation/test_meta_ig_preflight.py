@@ -41,6 +41,35 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.ledger.read_bytes(), before)
         return output
 
+    def test_review_matches_publisher_types_and_keeps_content_local(self):
+        now = dt.datetime.fromisoformat("2026-12-14T14:05:00+00:00")
+        rows = [
+            self.post("2026-12-14T23:00:00+00:00", caption="Exact 🚀\nTwo lines",
+                      asset_url="https://example.test/?secret=do-not-display"),
+            self.post("2026-12-15T00:00:00+00:00", media_type="reels", caption="A Reel",
+                      asset_path="site/assets/social/missing.mp4"),
+            self.post("2026-12-15T08:00:00+00:00", media_type="STORY", status="manual_scheduled",
+                      publication_mode="business_suite_manual", story_brief="An image Story"),
+            self.post("2026-12-15T00:00:00+00:00", status="published", caption="Already published"),
+            self.post("2026-12-14T14:00:00+00:00", caption="In the past"),
+        ]
+        del rows[0]["media_type"]
+        before = json.dumps({"posts": rows}).encode()
+        self.ledger.write_bytes(before)
+        with (patch.multiple(publisher, ROOT=self.root, SCHEDULE_PATH=self.ledger),
+              patch.object(publisher, "load_env", side_effect=AssertionError("credential access")),
+              patch("socket.socket", side_effect=AssertionError("network forbidden"))):
+            out, status = publisher.schedule_review(1, now)
+        self.assertEqual((status, out["status"]), (1, "attention"))
+        image, reel, story = out["upcoming"]
+        self.assertEqual([x["media_type"] for x in (image, reel, story)], ["IMAGE", "REELS", "STORY"])
+        self.assertEqual(image["caption"], rows[0]["caption"])
+        self.assertEqual(story["story_brief"], rows[2]["story_brief"])
+        self.assertEqual(story["asset_check"], "local_present")
+        self.assertIn({"row": 2, "issue": "missing_local_asset"}, out["issues"])
+        self.assertNotIn("do-not-display", json.dumps(out))
+        self.assertEqual(self.ledger.read_bytes(), before)
+
     def test_brisbane_rollover_interior_gap_and_manual_story(self):
         report, code = self.report([
             self.post("2026-12-14T13:00:00+00:00"),

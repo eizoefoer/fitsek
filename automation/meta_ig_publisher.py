@@ -317,7 +317,11 @@ def local_media_check(path: object, media_type: str) -> str:
     parts = PurePosixPath(path).parts
     if len(parts) <= 3 or parts[:3] != ("site", "assets", "social") or ".." in parts:
         return "invalid_asset_path"
-    allowed = {".jpg", ".jpeg", ".png"} if media_type == "IMAGE" else {".mp4", ".mov"}
+    image_extensions = {".jpg", ".jpeg", ".png"}
+    video_extensions = {".mp4", ".mov"}
+    allowed = {"IMAGE": image_extensions, "STORY": image_extensions | video_extensions}.get(
+        media_type, video_extensions
+    )
     if PurePosixPath(path).suffix.lower() not in allowed:
         return "invalid_asset_extension"
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -368,6 +372,15 @@ def read_preflight_ledger() -> bytes:
         os.close(fd)
 
 
+def read_preflight_posts() -> list:
+    """Reuse the bounded ledger reader for local read-only commands."""
+    plan = json.loads(read_preflight_ledger().decode("utf-8"))
+    posts = plan.get("posts") if isinstance(plan, dict) else None
+    if not isinstance(posts, list) or len(posts) > PREFLIGHT_MAX_LEDGER_ROWS:
+        raise ValueError
+    return posts
+
+
 def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict, int]:
     """Read the existing queue only and report usable feed dates in AEST."""
     local_now = (now or dt.datetime.now(AEST)).astimezone(AEST)
@@ -378,13 +391,10 @@ def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict,
               "through": dates[-1].isoformat(), "upcoming": [],
               "uncovered_dates": [], "issues": [], "manual_rows_in_window": 0}
     try:
-        plan = json.loads(read_preflight_ledger().decode("utf-8"))
+        posts = read_preflight_posts()
     except FileNotFoundError:
         return {**report, "status": "missing_schedule"}, 2
     except (OSError, ValueError, RecursionError):
-        return {**report, "status": "invalid_schedule"}, 2
-    posts = plan.get("posts") if isinstance(plan, dict) else None
-    if not isinstance(posts, list) or len(posts) > PREFLIGHT_MAX_LEDGER_ROWS:
         return {**report, "status": "invalid_schedule"}, 2
 
     covered = set()
@@ -446,6 +456,74 @@ def schedule_preflight(days: int, now: dt.datetime | None = None) -> tuple[dict,
     needs_attention = bool(report["issues"] or report["uncovered_dates"])
     report["status"] = "attention" if needs_attention else "ok"
     return report, int(needs_attention)
+
+
+def schedule_review(days: int, now: dt.datetime | None = None) -> tuple[dict, int]:
+    """Show exact content for local review, without recording approval or publishing."""
+    local_now = (now or dt.datetime.now(AEST)).astimezone(AEST)
+    through = local_now.date() + dt.timedelta(days=days - 1)
+    report = {"timezone": "Australia/Brisbane", "through": through.isoformat(),
+              "upcoming": [], "issues": []}
+    try:
+        posts = read_preflight_posts()
+    except FileNotFoundError:
+        return {**report, "status": "missing_schedule"}, 2
+    except (OSError, ValueError, RecursionError):
+        return {**report, "status": "invalid_schedule"}, 2
+
+    for index, post in enumerate(posts, start=1):
+        if not isinstance(post, dict):
+            report["issues"].append({"row": index, "issue": "invalid_row"})
+            continue
+        mode = post.get("publication_mode", "instagram_graph_api")
+        media_type = str(post.get("media_type") or "IMAGE").upper()
+        status = post.get("status")
+        if mode == "business_suite_manual" and media_type == "STORY" and status == "manual_scheduled":
+            field = "story_brief"
+        elif mode == "instagram_graph_api" and status == "scheduled":
+            field = "caption"
+        else:
+            continue
+        try:
+            raw_time = post["scheduled_publish_time_utc"]
+            if type(raw_time) not in (int, str):
+                raise ValueError
+            local = dt.datetime.fromtimestamp(int(raw_time), tz=AEST)
+        except (KeyError, OSError, OverflowError, ValueError):
+            report["issues"].append({"row": index, "issue": "invalid_publish_time"})
+            continue
+        if local < local_now or local.date() > through:
+            continue
+
+        if media_type not in ("IMAGE", "REELS") and field == "caption":
+            report["issues"].append({"row": index, "issue": "unsupported_media_type"})
+            continue
+        row = {"row": index, "media_type": media_type, "publication_mode": mode,
+               "scheduled_at_aest": local.isoformat()}
+        content = post.get(field)
+        if isinstance(content, str) and content.strip():
+            row[field] = content
+        else:
+            report["issues"].append({"row": index, "issue": "missing_" + field})
+
+        asset = post.get("asset_path")
+        if isinstance(asset, str) and any(ord(ch) < 32 or ord(ch) == 127 for ch in asset):
+            check = "invalid_asset_path"
+        else:
+            try:
+                check = local_media_check(asset, media_type)
+            except OSError:
+                check = "invalid_or_unreadable_asset_path"
+        row["asset_check"] = check
+        if check not in ("local_present", "remote_unchecked"):
+            report["issues"].append({"row": index, "issue": check})
+        if check in ("local_present", "empty_local_asset", "missing_local_asset"):
+            row["asset_path"] = asset
+        report["upcoming"].append(row)
+
+    report["upcoming"].sort(key=lambda row: row["scheduled_at_aest"])
+    report["status"] = "attention" if report["issues"] else "ok"
+    return report, int(bool(report["issues"]))
 
 
 def wait_for_container(container_id: str, token: str, timeout_seconds: int = 120) -> dict:
@@ -569,6 +647,9 @@ def main() -> int:
     p = sub.add_parser("status")
     p.add_argument("--preflight-days", type=preflight_days, metavar="N",
                    help="read-only AEST feed/Reel coverage and local media metadata check (1–31 days)")
+    p = sub.add_parser("review", help="privately view upcoming captions and manual Story briefs; no changes")
+    p.add_argument("--days", type=preflight_days, default=7, metavar="N",
+                   help="Brisbane calendar days starting today (1–31)")
     p = sub.add_parser("publish-due")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--wait-seconds", type=int, default=0)
@@ -594,6 +675,10 @@ def main() -> int:
             return status
         print(json.dumps(summarize(load_plan()), indent=2))
         return 0
+    if args.cmd == "review":
+        report, status = schedule_review(args.days)
+        print(json.dumps(report, indent=2))
+        return status
     if args.cmd == "publish-due":
         return publish_due(args.confirm, args.wait_seconds, args.container_timeout, args.verbose)
     return 2
