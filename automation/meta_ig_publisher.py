@@ -250,7 +250,9 @@ def replenish_mixed_plan(days: int = 14, minimum_future_days: int = 7) -> tuple[
     return plan, True
 
 
-def load_plan() -> dict:
+def load_plan(*, existing_only: bool = False) -> dict:
+    if existing_only:
+        return json.loads(SCHEDULE_PATH.read_text())
     load_env()
     if not SCHEDULE_PATH.exists():
         return make_plan(days=7, overwrite=False)
@@ -355,9 +357,14 @@ def publish_post(post: dict, ig_user_id: str, token: str, container_timeout: int
 
 
 def publish_due(confirm: bool, wait_seconds: int, container_timeout: int, verbose: bool = False) -> int:
-    plan = load_plan()
-    ig_user_id = str(plan.get("ig_user_id") or discover_ig_user_id())
-    token = publish_token()
+    try:
+        plan = load_plan(existing_only=True)
+    except FileNotFoundError:
+        if not confirm:
+            print("No Instagram schedule found. Create a plan explicitly before previewing due posts.", file=sys.stderr)
+            return 2
+        # Preserve the confirmed command's existing plan bootstrap.
+        plan = load_plan()
     now = int(time.time())
     # Stories deliberately never enter the Graph API queue: Meta's documented
     # Content Publishing API does not support them. They remain visible to the
@@ -382,6 +389,9 @@ def publish_due(confirm: bool, wait_seconds: int, container_timeout: int, verbos
     if not confirm:
         print(json.dumps({"dry_run_due": [{"day": p.get("day"), "title": p.get("title")} for p in due]}, indent=2))
         return 0
+    load_env()
+    ig_user_id = str(plan.get("ig_user_id") or discover_ig_user_id())
+    token = publish_token()
     published = []
     errors = []
     for post in due:
