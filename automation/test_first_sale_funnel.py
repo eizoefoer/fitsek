@@ -22,7 +22,13 @@ class FirstSaleFunnelTests(unittest.TestCase):
 
     def test_checkout_config_is_safe_by_default_and_runtime_script_rejects_non_stripe_urls(self) -> None:
         config = json.loads((SITE / "checkout.json").read_text(encoding="utf-8"))
-        self.assertEqual({"url": ""}, config)
+        url = config["url"]
+        self.assertIsInstance(url, str)
+        if url:
+            parsed = urlsplit(url)
+            self.assertEqual(("https", "buy.stripe.com"), (parsed.scheme, parsed.netloc))
+            self.assertNotIn(parsed.path, {"", "/"})
+        self.assertTrue(config["setup_guide"].endswith("/docs/operations/stripe-payment-link.md"))
         script = (SITE / "checkout.js").read_text(encoding="utf-8")
         self.assertIn('https://buy.stripe.com/', script)
         self.assertIn('checkout_start', script)

@@ -1,0 +1,15 @@
+[Unit]
+Description=Send due Fitsek emails
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+UMask=0077
+EnvironmentFile=/etc/fitsek/email.conf
+ExecStart=/usr/bin/python3 /home/ubuntu/fitsek/server/email_automation.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/fitsek

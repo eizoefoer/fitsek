@@ -86,7 +86,7 @@
         body: JSON.stringify(payload('signup', {email, company, consent, lead_magnet:'7-day-desk-worker-recomp-reset'}))
       });
       if (!res.ok) throw new Error('Signup failed');
-      status.textContent = 'You are in. Open the reset now — and check your inbox when delivery is connected.';
+      status.textContent = 'You’re in. Opening the free reset…';
       form.reset();
       track('signup_success', {lead_magnet:'7-day-desk-worker-recomp-reset'});
       setTimeout(() => { location.href = '/lead-magnet.html?utm_source=signup&utm_medium=site&utm_campaign=free_reset'; }, 650);
