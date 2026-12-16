@@ -1,0 +1,40 @@
+{
+  "artifacts": [
+    "products/paid-recomp-system/",
+    "site/blog/",
+    "site/downloads/7-day-desk-worker-recomp-reset.pdf"
+  ],
+  "assumptions": [],
+  "blockers": [],
+  "branch_or_worktree": "feature/fitsek/monetization-and-product-delivery",
+  "completed_steps": [
+    "Implemented and validated local release candidate"
+  ],
+  "current_status": "complete",
+  "current_step": "Local implementation complete",
+  "decisions_made": [
+    "Proposed A$49 and a 14-day money-back guarantee; public repository excludes all six new paid deliverables"
+  ],
+  "last_known_good_commit": "b9766d9",
+  "last_updated": "2026-12-16T14:40:03Z",
+  "next_actions": [
+    "Build product files, checkout page and verified delivery",
+    "Back up and transfer ignored paid files privately; configure approved SMTP and Stripe test mode before activating checkout"
+  ],
+  "objective": "Prepare Fitsek paid product, delivery and SEO funnel",
+  "owner_worker": "codex",
+  "project": "fitsek",
+  "relevant_commands": [],
+  "relevant_files": [
+    "docs/operations/stripe-payment-link.md",
+    "server/email_automation.py"
+  ],
+  "resume_instructions": "Read AGENTS.md, .agents/project-memory.json, .agents/context-bullets.jsonl, this capsule, then tail .agents/task-log.jsonl before continuing.",
+  "risks": [
+    "Stripe and SMTP live integration remains unverified; all runtime activation is pending"
+  ],
+  "task_id": "monetization-and-product-delivery",
+  "tests_last_run": [
+    "Site validator, existing CI Python regressions, HTTP outbox tests, browser checkout smoke, actual PDF/CSV/XLSX/ZIP checks passed"
+  ]
+}

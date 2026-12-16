@@ -1,0 +1,10 @@
+Your Fitsek 12-Week Recomp System
+
+Your purchase is attached as a ZIP. Save and unzip it, then open README-delivery.md for the guide, tracker and meal templates.
+
+Your first step is to choose two training slots and enter your start date in the tracker. You can use the Excel workbook or import the CSV into Google Sheets.
+
+For help with the files, reply from your checkout email address and include your Stripe receipt reference.
+
+Fitsek
+hello@fitsek.com

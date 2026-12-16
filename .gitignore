@@ -14,6 +14,10 @@ node_modules/
 __pycache__/
 var/
 
+# Paid customer files are transferred privately to the delivery VM.
+# Existing tracked roadmap and template drafts remain in the public repo.
+/products/paid-recomp-system/*
+
 # Generated analytics reports (local runtime output)
 analytics/reports/*.md
 !analytics/reports/.gitkeep

@@ -8,6 +8,7 @@ Faceless, low-friction body recomposition funnel for busy desk workers.
 - `content/social/` — 30-day social calendar and post drafts for Instagram/Facebook approval-mode scheduling.
 - `content/email/` — email/nurture copy.
 - `products/free-lead-magnet/` — free lead magnet source.
+- `products/paid-recomp-system/` — roadmap and local private customer files. The public repository excludes the paid delivery bundle.
 - `products/paid-recomp-system/` — minimum viable paid product files.
 - `assets/social/` — generated faceless social visuals/templates.
 - `automation/` — reporting/check scripts; no secrets.
@@ -15,6 +16,12 @@ Faceless, low-friction body recomposition funnel for busy desk workers.
 - `docs/operations/analytics-heatmap-plan.md` — privacy-light traffic, first-party events, and heatmap-style reporting plan.
 - `docs/` — strategy, compliance, operations.
 - `server/` — optional VM lead/event API.
+
+## Checkout and email delivery
+
+Fitsek’s release candidate uses a one-time A$49 Stripe Payment Link. The product page shows the free reset while the checkout URL is empty. The existing leads API can queue the PDF email and follow-ups for new signups and deliver the private product bundle after a signed, paid Stripe event. See the [Stripe and email activation runbook](docs/operations/stripe-payment-link.md) for VM setup, test checkout and rollback.
+
+The blog is served as static HTML. After editing a Markdown article under `site/blog/`, run `python3 scripts/build_blog.py` with the Python Markdown package installed and include the generated HTML in the same change. Add new article URLs to `site/sitemap.xml`.
 
 ## Local checks
 
